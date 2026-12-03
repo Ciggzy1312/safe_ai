@@ -43,7 +43,7 @@ The four tests cover:
 - An idempotent replay and a conflict when the same key is used with a different payload.
 - One hundred transfers from the same sender across two worker threads and two SQLite connections. The final balances are 500, 150, and 350 paise, totaling the original 1,000 paise.
 
-Tests use temporary or in-memory SQLite databases.
+Local tests use temporary SQLite database files or in-memory SQLite. They do not connect to the managed production database.
 
 ## API
 
@@ -65,8 +65,18 @@ For safe retries, send a unique `Idempotency-Key` header with each new mutation.
 | [app/page.tsx](app/page.tsx) | React UI for account creation, balances, deposits, and transfers. Calls the wallet API. |
 | [app/api/wallet/route.ts](app/api/wallet/route.ts) | Next.js route handler that validates request bodies, opens the database lazily, and formats responses. |
 | [lib/wallet.ts](lib/wallet.ts) | Standalone wallet functions for account creation, balance reads, deposits, and transfers. Each takes a database connection. |
-| [lib/wallet-db.ts](lib/wallet-db.ts) | SQLite connection setup, schema initialization, and transaction handling using Node's built-in SQLite module. |
+| [lib/wallet-db.ts](lib/wallet-db.ts) | Local connections through Node SQLite, hosted connections through the libSQL client, and shared schema initialization. |
 | [lib/wallet-request.ts](lib/wallet-request.ts) | Looks up idempotency keys and commits a keyed mutation and its response record in one transaction. |
 | [lib/wallet.test.mjs](lib/wallet.test.mjs) | Wallet and persistence tests, including the concurrent transfer test. |
 
-SQLite stores integer paise and enforces nonnegative balances. The transaction helper uses `BEGIN IMMEDIATE` to acquire the write lock before reading a balance or checking an idempotency key. Concurrent writers therefore see the results of preceding committed updates before applying their own.
+SQLite stores integer paise and enforces nonnegative balances. The transaction helper starts a write transaction to acquire the write lock before reading a balance or checking an idempotency key. Concurrent writers therefore see the results of preceding committed updates before applying their own.
+
+## Deploy on Vercel
+Vercel production uses a managed Turso database. Set these server-side variables in the Vercel project's Production environment, then redeploy:
+
+| Variable | Value |
+| --- | --- |
+| `TURSO_DATABASE_URL` | The database URL from Turso. |
+| `TURSO_AUTH_TOKEN` | A Turso database token with write access. |
+
+The wallet creates its tables on the first database request. Local development uses `wallet.sqlite` when neither Turso variable is set. Local balances and idempotency keys stay in that file.

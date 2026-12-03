@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { createAccount, deposit, listAccounts, transfer } from "@/lib/wallet";
-import { openWalletDatabase } from "@/lib/wallet-db";
+import { openProductionWalletDatabase, openWalletDatabase, withTransaction, type WalletConnection } from "@/lib/wallet-db";
 import { applyWalletRequest } from "@/lib/wallet-request";
 
 type WalletAction =
@@ -11,13 +11,24 @@ type WalletAction =
 let database: ReturnType<typeof openWalletDatabase> | undefined;
 
 function getDatabase() {
-  return database ??= openWalletDatabase(join(process.cwd(), "wallet.sqlite"));
+  return database ??= (
+    process.env.VERCEL === "1" || process.env.TURSO_DATABASE_URL || process.env.TURSO_AUTH_TOKEN
+      ? openProductionWalletDatabase()
+      : openWalletDatabase(join(process.cwd(), "wallet.sqlite"))
+  ).catch((error: unknown) => {
+    database = undefined;
+    throw error;
+  });
 }
 
-export function GET() {
-  return Response.json({ accounts: listAccounts(getDatabase()) }, {
-    headers: { "Cache-Control": "no-store" },
-  });
+export async function GET() {
+  try {
+    return Response.json({ accounts: await listAccounts(await getDatabase()) }, {
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch (error) {
+    return walletServerError(error);
+  }
 }
 
 export async function POST(request: Request) {
@@ -33,32 +44,38 @@ export async function POST(request: Request) {
   }
 
   try {
-    const db = getDatabase();
-    const update = () => {
+    const db = await getDatabase();
+    const update = async (connection: WalletConnection) => {
       switch (action.action) {
         case "create":
-          createAccount(db);
+          await createAccount(connection);
           break;
         case "deposit":
-          deposit(db, action.accountId, action.amountPaise);
+          await deposit(connection, action.accountId, action.amountPaise);
           break;
         case "transfer":
-          transfer(db, action.accountId, action.toAccountId, action.amountPaise);
+          await transfer(connection, action.accountId, action.toAccountId, action.amountPaise);
           break;
       }
       return {
-        response: JSON.stringify({ accounts: listAccounts(db) }),
+        response: JSON.stringify({ accounts: await listAccounts(connection) }),
         status: action.action === "create" ? 201 : 200,
       };
     };
 
-    const result = key === null ? update() : applyWalletRequest(db, key, JSON.stringify(action), update);
+    const result = await (key === null
+      ? withTransaction(db, update)
+      : applyWalletRequest(db, key, JSON.stringify(action), update));
     return new Response(result.response, {
       status: result.status,
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
     });
   } catch (error) {
-    if (!(error instanceof Error) || "code" in error) throw error;
+    if (!(error instanceof RangeError) &&
+        (!(error instanceof Error) || !["Account not found", "Insufficient funds",
+          "Transfer requires two different accounts"].includes(error.message))) {
+      return walletServerError(error);
+    }
     return Response.json({ error: error.message }, {
       status: error.message === "Account not found" ? 404 : 400,
     });
@@ -77,4 +94,12 @@ function parseWalletAction(body: unknown): WalletAction | undefined {
   if (body.action === "transfer" && "toAccountId" in body && typeof body.toAccountId === "string") {
     return { action: "transfer", accountId, amountPaise, toAccountId: body.toAccountId };
   }
+}
+
+function walletServerError(error: unknown) {
+  console.error("Wallet API failed", error);
+  return Response.json({ error: "The wallet is temporarily unavailable." }, {
+    status: 500,
+    headers: { "Cache-Control": "no-store" },
+  });
 }

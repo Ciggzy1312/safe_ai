@@ -14,8 +14,16 @@ async function requestAccounts(request?: { body: string; key: string }): Promise
     headers: { "Content-Type": "application/json", "Idempotency-Key": request.key },
     body: request.body,
   });
-  const result = await response.json();
-  if (!response.ok) throw new WalletRequestError(result.error ?? "The request failed.", response.status);
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = typeof result?.error === "string"
+      ? result.error
+      : "The wallet server returned HTTP " + response.status + ". Try again shortly.";
+    throw new WalletRequestError(message, response.status);
+  }
+  if (!Array.isArray(result?.accounts)) {
+    throw new Error("The wallet server returned an invalid response. Try again shortly.");
+  }
   return result.accounts;
 }
 
@@ -37,7 +45,7 @@ export default function WalletPage() {
   useEffect(() => {
     requestAccounts()
       .then(setAccounts)
-      .catch(() => setError("Could not load accounts."))
+      .catch((error: unknown) => setError(error instanceof Error ? error.message : "Could not load accounts."))
       .finally(() => setPending(false));
   }, []);
 

@@ -1,18 +1,19 @@
-import type { DatabaseSync } from "node:sqlite";
-import { withTransaction } from "./wallet-db.ts";
+import { withTransaction, type WalletConnection } from "./wallet-db.ts";
 
 type WalletResponse = { response: string; status: number };
 
 export function applyWalletRequest(
-  db: DatabaseSync,
+  db: WalletConnection,
   key: string,
   payload: string,
-  update: () => WalletResponse,
-): WalletResponse {
-  return withTransaction(db, () => {
-    const previous = db.prepare(
-      "SELECT payload, response, status FROM wallet_requests WHERE key = ?",
-    ).get(key);
+  update: (transaction: WalletConnection) => Promise<WalletResponse>,
+): Promise<WalletResponse> {
+  return withTransaction(db, async (transaction) => {
+    const { rows } = await transaction.execute({
+      sql: "SELECT payload, response, status FROM wallet_requests WHERE key = ?",
+      args: [key],
+    });
+    const previous = rows[0];
 
     if (previous) {
       if (previous.payload !== payload) {
@@ -24,10 +25,11 @@ export function applyWalletRequest(
       return { response: previous.response as string, status: previous.status as number };
     }
 
-    const result = update();
-    db.prepare(
-      "INSERT INTO wallet_requests (key, payload, response, status) VALUES (?, ?, ?, ?)",
-    ).run(key, payload, result.response, result.status);
+    const result = await update(transaction);
+    await transaction.execute({
+      sql: "INSERT INTO wallet_requests (key, payload, response, status) VALUES (?, ?, ?, ?)",
+      args: [key, payload, result.response, result.status],
+    });
     return result;
   });
 }

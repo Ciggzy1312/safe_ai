@@ -1,65 +1,71 @@
 import { randomUUID } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
-import { withTransaction } from "./wallet-db.ts";
+import { withTransaction, type WalletConnection } from "./wallet-db.ts";
 
-export function createAccount(db: DatabaseSync): string {
+export async function createAccount(db: WalletConnection): Promise<string> {
   const id = randomUUID();
-  db.prepare("INSERT INTO accounts (id) VALUES (?)").run(id);
+  await db.execute({ sql: "INSERT INTO accounts (id) VALUES (?)", args: [id] });
   return id;
 }
 
-export function getBalance(db: DatabaseSync, accountId: string): number {
-  const account = db.prepare("SELECT balance_paise FROM accounts WHERE id = ?").get(accountId);
+export async function getBalance(db: WalletConnection, accountId: string): Promise<number> {
+  const { rows } = await db.execute({
+    sql: "SELECT balance_paise FROM accounts WHERE id = ?",
+    args: [accountId],
+  });
+  const account = rows[0];
   if (account === undefined) {
     throw new Error("Account not found");
   }
   return account.balance_paise as number;
 }
 
-export function listAccounts(db: DatabaseSync) {
-  const accounts = db.prepare(
+export async function listAccounts(db: WalletConnection) {
+  const { rows } = await db.execute(
     "SELECT id, balance_paise AS balancePaise FROM accounts ORDER BY rowid",
-  ).all();
-  return accounts.map(({ id, balancePaise }) => ({
+  );
+  return rows.map(({ id, balancePaise }) => ({
     id: id as string,
     balancePaise: balancePaise as number,
   }));
 }
 
-export function deposit(db: DatabaseSync, accountId: string, amountPaise: number): void {
+export async function deposit(db: WalletConnection, accountId: string, amountPaise: number): Promise<void> {
   validateAmount(amountPaise);
-  withTransaction(db, () => {
-    const balance = getBalance(db, accountId);
-    setBalance(db, accountId, creditBalance(balance, amountPaise));
+  await withTransaction(db, async (transaction) => {
+    const balance = await getBalance(transaction, accountId);
+    await setBalance(transaction, accountId, creditBalance(balance, amountPaise));
   });
 }
 
-export function transfer(
-  db: DatabaseSync,
+export async function transfer(
+  db: WalletConnection,
   fromAccountId: string,
   toAccountId: string,
   amountPaise: number,
-): void {
+): Promise<void> {
   validateAmount(amountPaise);
   if (fromAccountId === toAccountId) {
     throw new Error("Transfer requires two different accounts");
   }
 
-  withTransaction(db, () => {
-    const fromBalance = getBalance(db, fromAccountId);
-    const toBalance = getBalance(db, toAccountId);
+  await withTransaction(db, async (transaction) => {
+    const fromBalance = await getBalance(transaction, fromAccountId);
+    const toBalance = await getBalance(transaction, toAccountId);
     if (amountPaise > fromBalance) {
       throw new Error("Insufficient funds");
     }
 
     const creditedBalance = creditBalance(toBalance, amountPaise);
-    setBalance(db, fromAccountId, fromBalance - amountPaise);
-    setBalance(db, toAccountId, creditedBalance);
+    await setBalance(transaction, fromAccountId, fromBalance - amountPaise);
+    await setBalance(transaction, toAccountId, creditedBalance);
   });
 }
 
-function setBalance(db: DatabaseSync, accountId: string, balancePaise: number): void {
-  db.prepare("UPDATE accounts SET balance_paise = ? WHERE id = ?").run(balancePaise, accountId);
+async function setBalance(db: WalletConnection, accountId: string, balancePaise: number): Promise<void> {
+  await db.execute({
+    sql: "UPDATE accounts SET balance_paise = ? WHERE id = ?",
+    args: [balancePaise, accountId],
+  });
 }
 
 function validateAmount(amountPaise: number): void {
