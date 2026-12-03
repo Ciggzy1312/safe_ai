@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 type Account = { id: string; balancePaise: number };
 type Action =
@@ -8,15 +8,21 @@ type Action =
   | { action: "deposit"; accountId: string; amountPaise: number }
   | { action: "transfer"; accountId: string; toAccountId: string; amountPaise: number };
 
-async function requestAccounts(action?: Action): Promise<Account[]> {
-  const response = await fetch("/api/wallet", action && {
+async function requestAccounts(request?: { body: string; key: string }): Promise<Account[]> {
+  const response = await fetch("/api/wallet", request && {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(action),
+    headers: { "Content-Type": "application/json", "Idempotency-Key": request.key },
+    body: request.body,
   });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error ?? "The request failed.");
-  return body.accounts;
+  const result = await response.json();
+  if (!response.ok) throw new WalletRequestError(result.error ?? "The request failed.", response.status);
+  return result.accounts;
+}
+
+class WalletRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
 }
 
 const formatPaise = new Intl.NumberFormat("en-IN");
@@ -26,6 +32,7 @@ export default function WalletPage() {
   const [pending, setPending] = useState(true);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
+  const pendingKeys = useRef(new Map<string, string>());
 
   useEffect(() => {
     requestAccounts()
@@ -35,14 +42,21 @@ export default function WalletPage() {
   }, []);
 
   async function updateWallet(action: Action, success: string): Promise<boolean> {
+    const body = JSON.stringify(action);
     setPending(true);
     setError("");
     setStatus("");
     try {
-      setAccounts(await requestAccounts(action));
+      const key = pendingKeys.current.get(body) ?? crypto.randomUUID();
+      pendingKeys.current.set(body, key);
+      setAccounts(await requestAccounts({ body, key }));
+      pendingKeys.current.delete(body);
       setStatus(success);
       return true;
     } catch (error) {
+      if (error instanceof WalletRequestError && error.status < 500) {
+        pendingKeys.current.delete(body);
+      }
       setError(error instanceof Error ? error.message : "The request failed.");
       return false;
     } finally {

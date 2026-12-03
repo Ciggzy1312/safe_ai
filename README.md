@@ -1,36 +1,72 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# safe_ai Wallet
 
-## Getting Started
+A small Next.js wallet for creating accounts and moving whole paise between them.
 
-First, run the development server:
+## Features
 
-```bash
+- Create accounts with a zero balance, list balances, deposit paise, and transfer between accounts from the browser.
+- Store accounts and idempotency records in SQLite across server restarts.
+- Reject transfers that would overdraw the sender. SQLite commits the debit and credit together.
+- Retry a wallet mutation with an idempotency key so the same request applies only once.
+
+## Run locally
+
+Use Node.js 24.x and npm. From the project root, run:
+
+```sh
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [localhost:3000](http://localhost:3000). Add two accounts, deposit into one, then transfer some of its balance to the other. Enter all amounts as whole paise.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+The first wallet API request creates `wallet.sqlite` in the project root. The file is ignored by Git. Run the app from the same project directory to reuse that database.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+To run the production build locally:
 
-## Learn More
+```sh
+npm run build
+npm start
+```
 
-To learn more about Next.js, take a look at the following resources:
+## Test
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```sh
+npm test
+npm run lint
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The four tests cover:
 
-## Deploy on Vercel
+- A successful transfer whose balances persist after reopening the database.
+- An overdraft refusal that leaves both balances intact.
+- An idempotent replay and a conflict when the same key is used with a different payload.
+- One hundred transfers from the same sender across two worker threads and two SQLite connections. The final balances are 500, 150, and 350 paise, totaling the original 1,000 paise.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Tests use temporary or in-memory SQLite databases.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## API
+
+| Method and path | Operation | JSON body |
+| --- | --- | --- |
+| `GET /api/wallet` | List accounts and balances | |
+| `POST /api/wallet` | Create an account | `{"action":"create"}` |
+| `POST /api/wallet` | Deposit | `{"action":"deposit","accountId":"<id>","amountPaise":1000}` |
+| `POST /api/wallet` | Transfer | `{"action":"transfer","accountId":"<sender-id>","toAccountId":"<recipient-id>","amountPaise":400}` |
+
+Successful calls return an `accounts` array with `id` and `balancePaise` for each account. Creation returns HTTP 201. The other successful operations return HTTP 200.
+
+For safe retries, send a unique `Idempotency-Key` header with each new mutation. Reuse the key and send the same action fields when retrying. After success, the API replays the original status and account snapshot. Reusing a recorded key with different action fields returns HTTP 409. Failed operations leave the key available for retry. The browser UI supplies keys for its mutations.
+
+## Architecture
+
+| File | Responsibility |
+| --- | --- |
+| [app/page.tsx](app/page.tsx) | React UI for account creation, balances, deposits, and transfers. Calls the wallet API. |
+| [app/api/wallet/route.ts](app/api/wallet/route.ts) | Next.js route handler that validates request bodies, opens the database lazily, and formats responses. |
+| [lib/wallet.ts](lib/wallet.ts) | Standalone wallet functions for account creation, balance reads, deposits, and transfers. Each takes a database connection. |
+| [lib/wallet-db.ts](lib/wallet-db.ts) | SQLite connection setup, schema initialization, and transaction handling using Node's built-in SQLite module. |
+| [lib/wallet-request.ts](lib/wallet-request.ts) | Looks up idempotency keys and commits a keyed mutation and its response record in one transaction. |
+| [lib/wallet.test.mjs](lib/wallet.test.mjs) | Wallet and persistence tests, including the concurrent transfer test. |
+
+SQLite stores integer paise and enforces nonnegative balances. The transaction helper uses `BEGIN IMMEDIATE` to acquire the write lock before reading a balance or checking an idempotency key. Concurrent writers therefore see the results of preceding committed updates before applying their own.

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { withTransaction } from "./wallet-db.ts";
 
 export function createAccount(db: DatabaseSync): string {
   const id = randomUUID();
@@ -55,17 +56,6 @@ export function transfer(
     setBalance(db, fromAccountId, fromBalance - amountPaise);
     setBalance(db, toAccountId, creditedBalance);
   });
-}
-
-function withTransaction(db: DatabaseSync, update: () => void): void {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    update();
-    db.exec("COMMIT");
-  } catch (error) {
-    if (db.isTransaction) db.exec("ROLLBACK");
-    throw error;
-  }
 }
 
 function setBalance(db: DatabaseSync, accountId: string, balancePaise: number): void {
