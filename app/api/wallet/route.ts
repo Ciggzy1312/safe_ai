@@ -1,6 +1,12 @@
-import { createWalletService } from "@/lib/wallet";
+import { join } from "node:path";
+import { createAccount, deposit, listAccounts, transfer } from "@/lib/wallet";
+import { openWalletDatabase } from "@/lib/wallet-db";
 
-const wallet = createWalletService();
+let database: ReturnType<typeof openWalletDatabase> | undefined;
+
+function getDatabase() {
+  return database ??= openWalletDatabase(join(process.cwd(), "wallet.sqlite"));
+}
 
 export function GET() {
   return accountResponse();
@@ -13,7 +19,7 @@ export async function POST(request: Request) {
   }
 
   if (body.action === "create") {
-    wallet.createAccount();
+    createAccount(getDatabase());
     return accountResponse(201);
   }
 
@@ -28,15 +34,15 @@ export async function POST(request: Request) {
 
   try {
     if (body.action === "deposit") {
-      wallet.deposit(body.accountId, body.amountPaise);
+      deposit(getDatabase(), body.accountId, body.amountPaise);
     } else {
       if (!("toAccountId" in body) || typeof body.toAccountId !== "string") {
         return errorResponse("A recipient account is required.");
       }
-      wallet.transfer(body.accountId, body.toAccountId, body.amountPaise);
+      transfer(getDatabase(), body.accountId, body.toAccountId, body.amountPaise);
     }
   } catch (error) {
-    if (!(error instanceof Error)) throw error;
+    if (!(error instanceof Error) || "code" in error) throw error;
     return errorResponse(error.message, error.message === "Account not found" ? 404 : 400);
   }
 
@@ -44,7 +50,7 @@ export async function POST(request: Request) {
 }
 
 function accountResponse(status = 200) {
-  return Response.json({ accounts: wallet.listAccounts() }, {
+  return Response.json({ accounts: listAccounts(getDatabase()) }, {
     status,
     headers: { "Cache-Control": "no-store" },
   });

@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local wallet database
+/wallet.sqlite
+/wallet.sqlite-*

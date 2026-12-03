@@ -1,50 +1,75 @@
 import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 
-export function createWalletService() {
-  const balances = new Map<string, number>();
+export function createAccount(db: DatabaseSync): string {
+  const id = randomUUID();
+  db.prepare("INSERT INTO accounts (id) VALUES (?)").run(id);
+  return id;
+}
 
-  function createAccount(): string {
-    const accountId = randomUUID();
-    balances.set(accountId, 0);
-    return accountId;
+export function getBalance(db: DatabaseSync, accountId: string): number {
+  const account = db.prepare("SELECT balance_paise FROM accounts WHERE id = ?").get(accountId);
+  if (account === undefined) {
+    throw new Error("Account not found");
+  }
+  return account.balance_paise as number;
+}
+
+export function listAccounts(db: DatabaseSync) {
+  const accounts = db.prepare(
+    "SELECT id, balance_paise AS balancePaise FROM accounts ORDER BY rowid",
+  ).all();
+  return accounts.map(({ id, balancePaise }) => ({
+    id: id as string,
+    balancePaise: balancePaise as number,
+  }));
+}
+
+export function deposit(db: DatabaseSync, accountId: string, amountPaise: number): void {
+  validateAmount(amountPaise);
+  withTransaction(db, () => {
+    const balance = getBalance(db, accountId);
+    setBalance(db, accountId, creditBalance(balance, amountPaise));
+  });
+}
+
+export function transfer(
+  db: DatabaseSync,
+  fromAccountId: string,
+  toAccountId: string,
+  amountPaise: number,
+): void {
+  validateAmount(amountPaise);
+  if (fromAccountId === toAccountId) {
+    throw new Error("Transfer requires two different accounts");
   }
 
-  function getBalance(accountId: string): number {
-    const balance = balances.get(accountId);
-    if (balance === undefined) {
-      throw new Error("Account not found");
-    }
-    return balance;
-  }
-
-  function deposit(accountId: string, amountPaise: number): void {
-    validateAmount(amountPaise);
-    const balance = getBalance(accountId);
-    balances.set(accountId, creditBalance(balance, amountPaise));
-  }
-
-  function transfer(fromAccountId: string, toAccountId: string, amountPaise: number): void {
-    validateAmount(amountPaise);
-    if (fromAccountId === toAccountId) {
-      throw new Error("Transfer requires two different accounts");
-    }
-
-    const fromBalance = getBalance(fromAccountId);
-    const toBalance = getBalance(toAccountId);
+  withTransaction(db, () => {
+    const fromBalance = getBalance(db, fromAccountId);
+    const toBalance = getBalance(db, toAccountId);
     if (amountPaise > fromBalance) {
       throw new Error("Insufficient funds");
     }
 
     const creditedBalance = creditBalance(toBalance, amountPaise);
-    balances.set(fromAccountId, fromBalance - amountPaise);
-    balances.set(toAccountId, creditedBalance);
-  }
+    setBalance(db, fromAccountId, fromBalance - amountPaise);
+    setBalance(db, toAccountId, creditedBalance);
+  });
+}
 
-  function listAccounts() {
-    return Array.from(balances, ([id, balancePaise]) => ({ id, balancePaise }));
+function withTransaction(db: DatabaseSync, update: () => void): void {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    update();
+    db.exec("COMMIT");
+  } catch (error) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw error;
   }
+}
 
-  return { createAccount, getBalance, deposit, transfer, listAccounts };
+function setBalance(db: DatabaseSync, accountId: string, balancePaise: number): void {
+  db.prepare("UPDATE accounts SET balance_paise = ? WHERE id = ?").run(balancePaise, accountId);
 }
 
 function validateAmount(amountPaise: number): void {
