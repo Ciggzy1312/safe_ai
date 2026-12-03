@@ -1,10 +1,10 @@
 import { join } from "node:path";
-import { createAccount, deposit, listAccounts, transfer } from "@/lib/wallet";
+import { createAccount, deposit, listAccounts, resetWallet, transfer } from "@/lib/wallet";
 import { openProductionWalletDatabase, openWalletDatabase, withTransaction, type WalletConnection } from "@/lib/wallet-db";
 import { applyWalletRequest } from "@/lib/wallet-request";
 
 type WalletAction =
-  | { action: "create" }
+  | { action: "create" | "reset" }
   | { action: "deposit"; accountId: string; amountPaise: number }
   | { action: "transfer"; accountId: string; amountPaise: number; toAccountId: string };
 
@@ -50,6 +50,9 @@ export async function POST(request: Request) {
         case "create":
           await createAccount(connection);
           break;
+        case "reset":
+          await resetWallet(connection);
+          break;
         case "deposit":
           await deposit(connection, action.accountId, action.amountPaise);
           break;
@@ -84,7 +87,7 @@ export async function POST(request: Request) {
 
 function parseWalletAction(body: unknown): WalletAction | undefined {
   if (!body || typeof body !== "object" || !("action" in body)) return;
-  if (body.action === "create") return { action: "create" };
+  if (body.action === "create" || body.action === "reset") return { action: body.action };
   if (!("accountId" in body) || typeof body.accountId !== "string" ||
       !("amountPaise" in body) || typeof body.amountPaise !== "number" ||
       !Number.isSafeInteger(body.amountPaise) || body.amountPaise <= 0) return;

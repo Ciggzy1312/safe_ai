@@ -22,3 +22,6 @@ button { justify-self: start; background: #205b47; color: white; border-radius: 
 button:disabled, fieldset:disabled { opacity: .65; cursor: default; }
 p { margin: .5rem 0; }
 .error { color: #a12424; }
+
+.header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+.reset-button { background: white; border: 1px solid #a12424; color: #a12424; }

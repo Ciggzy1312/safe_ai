@@ -81,3 +81,14 @@ function creditBalance(balance: number, amountPaise: number): number {
   }
   return creditedBalance;
 }
+
+export function resetWallet(db: WalletConnection): Promise<void> {
+  return withTransaction(db, async (transaction) => {
+    await transaction.execute("DELETE FROM accounts");
+    // Keep reset receipts so retries cannot clear accounts created after the reset.
+    await transaction.execute({
+      sql: "DELETE FROM wallet_requests WHERE payload <> ?",
+      args: [JSON.stringify({ action: "reset" })],
+    });
+  });
+}

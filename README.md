@@ -8,6 +8,7 @@ A small Next.js wallet for creating accounts and moving whole paise between them
 - Store accounts and idempotency records in SQLite across server restarts.
 - Reject transfers that would overdraw the sender. SQLite commits the debit and credit together.
 - Retry a wallet mutation with an idempotency key so the same request applies only once.
+- Reset the shared wallet from the browser after confirming deletion of all accounts and balances.
 
 ## Run locally
 
@@ -36,7 +37,7 @@ npm test
 npm run lint
 ```
 
-The four tests cover:
+The tests cover:
 
 - A successful transfer whose balances persist after reopening the database.
 - An overdraft refusal that leaves both balances intact.
@@ -51,12 +52,15 @@ Local tests use temporary SQLite database files or in-memory SQLite. They do not
 | --- | --- | --- |
 | `GET /api/wallet` | List accounts and balances | |
 | `POST /api/wallet` | Create an account | `{"action":"create"}` |
+| `POST /api/wallet` | Reset the shared wallet | `{"action":"reset"}` |
 | `POST /api/wallet` | Deposit | `{"action":"deposit","accountId":"<id>","amountPaise":1000}` |
 | `POST /api/wallet` | Transfer | `{"action":"transfer","accountId":"<sender-id>","toAccountId":"<recipient-id>","amountPaise":400}` |
 
 Successful calls return an `accounts` array with `id` and `balancePaise` for each account. Creation returns HTTP 201. The other successful operations return HTTP 200.
 
 For safe retries, send a unique `Idempotency-Key` header with each new mutation. Reuse the key and send the same action fields when retrying. After success, the API replays the original status and account snapshot. Reusing a recorded key with different action fields returns HTTP 409. Failed operations leave the key available for retry. The browser UI supplies keys for its mutations.
+
+Reset deletes all accounts, balances, and prior account mutation records. Reset receipts are retained so retrying a completed reset cannot delete newly created accounts.
 
 ## Architecture
 

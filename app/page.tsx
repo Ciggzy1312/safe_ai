@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 type Account = { id: string; balancePaise: number };
 type Action =
-  | { action: "create" }
+  | { action: "create" | "reset" }
   | { action: "deposit"; accountId: string; amountPaise: number }
   | { action: "transfer"; accountId: string; toAccountId: string; amountPaise: number };
 
@@ -59,6 +59,7 @@ export default function WalletPage() {
       pendingKeys.current.set(body, key);
       setAccounts(await requestAccounts({ body, key }));
       pendingKeys.current.delete(body);
+      if (action.action === "reset") pendingKeys.current.clear();
       setStatus(success);
       return true;
     } catch (error) {
@@ -69,6 +70,12 @@ export default function WalletPage() {
       return false;
     } finally {
       setPending(false);
+    }
+  }
+
+  function confirmReset() {
+    if (window.confirm("Delete all wallet accounts and balances? This cannot be undone.")) {
+      void updateWallet({ action: "reset" }, "Wallet data cleared.");
     }
   }
 
@@ -91,9 +98,14 @@ export default function WalletPage() {
     <main>
       <header>
         <h1>Wallet</h1>
-        <button disabled={pending} onClick={() => void updateWallet({ action: "create" }, "Account created.")}>
-          Add account
-        </button>
+        <div className="header-actions">
+          <button disabled={pending} onClick={() => void updateWallet({ action: "create" }, "Account created.")}>
+            Add account
+          </button>
+          <button className="reset-button" disabled={pending} onClick={confirmReset}>
+            Reset data
+          </button>
+        </div>
       </header>
 
       {error && <p role="alert" className="error">{error}</p>}
